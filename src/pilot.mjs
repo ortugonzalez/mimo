@@ -5,7 +5,7 @@ import { googleConnections } from './google.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-export function createPilot({ path, key, invite, line, send, transcribe, now = Date.now, googleConfig, googleRequest }) {
+export function createPilot({ path, key, invite, line, send, prepareVoice, sendVoice, transcribe, now = Date.now, googleConfig, googleRequest }) {
   if (!/^[a-f0-9]{64}$/i.test(key) || !line) throw new Error('Missing pilot configuration');
   const secret = Buffer.from(key, 'hex');
   const db = new DatabaseSync(path);
@@ -15,6 +15,7 @@ export function createPilot({ path, key, invite, line, send, transcribe, now = D
     CREATE TABLE IF NOT EXISTS chat_jobs (id TEXT PRIMARY KEY, owner TEXT NOT NULL, payload TEXT, output TEXT, tries INTEGER DEFAULT 0, retry INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS claimed (id TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS voice_delivery (id TEXT PRIMARY KEY, status TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS audio_calls (id TEXT PRIMARY KEY, day TEXT NOT NULL);`);
   function seal(data) {
     const nonce = randomBytes(12);
@@ -123,7 +124,7 @@ export function createPilot({ path, key, invite, line, send, transcribe, now = D
         let text=input.text;
         let notice;
         if (input.media) {
-          if (who.mode==='texto') notice='Elegiste usar texto. Para volver a mandar audios, respondé AUDIO.';
+          if (who.mode==='texto' && who.replyFormat && who.screen!=='replyChoice') notice='Elegiste usar texto como entrada. Para volver a mandar audios, respondé ACTIVAR MICRÓFONO.';
           else if (!reserveAudio(job.id)) notice='Hoy ya se reservaron los intentos de audio disponibles, o este audio ya se procesó. Podés continuar por texto.';
           else {
             try { text=await transcribe(input.media); } catch { text=''; }
@@ -131,7 +132,7 @@ export function createPilot({ path, key, invite, line, send, transcribe, now = D
           }
         }
         const step=await chatTurn(who,text,google,job.owner,notice);
-        output={chat:who.chat,replies:step.replies};
+        output={chat:who.chat,replies:step.replies,format:step.format || who.replyFormat || 'both',copyDraft:step.copyDraft};
         db.exec('BEGIN IMMEDIATE');
         try {
           save({...who,conversation:step.state});
@@ -142,7 +143,28 @@ export function createPilot({ path, key, invite, line, send, transcribe, now = D
       try {
         // A pre-upgrade outbox entry stores only its replies.
         if (Array.isArray(output)) output={chat:who.chat,replies:output};
-        for (const [i, reply] of output.replies.entries()) await send(output.chat,reply,job.id+'-'+i);
+        for (const [i, reply] of output.replies.entries()) {
+          const id=job.id+'-'+i;
+          const voice=output.format==='audio' || output.format==='both';
+          const needsText=!voice || output.format==='both' || /https?:\/\//i.test(reply) || (output.copyDraft && i===1);
+          if (needsText) await send(output.chat,reply,id);
+          if (!voice) continue;
+          const status=db.prepare('SELECT status FROM voice_delivery WHERE id=?').get(id)?.status;
+          if (status==='sent') continue;
+          if (!status && prepareVoice && sendVoice) {
+            try {
+              const attachment=await prepareVoice(reply);
+              // Linq does not guarantee idempotency for native voice memos.
+              db.prepare("INSERT INTO voice_delivery VALUES (?,'attempted')").run(id);
+              await sendVoice(output.chat,attachment);
+              db.prepare("UPDATE voice_delivery SET status='sent' WHERE id=?").run(id);
+              continue;
+            } catch {
+              // Offer the text below if we cannot confirm voice delivery.
+            }
+          }
+          if (!needsText) await send(output.chat,'No pude confirmar el audio. '+reply,id+'-fallback');
+        }
         db.prepare('UPDATE chat_jobs SET output=NULL WHERE id=?').run(job.id);
       } catch {
         db.prepare('UPDATE chat_jobs SET tries=tries+1,retry=? WHERE id=?').run(now()+Math.min(300000,2000*2**Math.min(job.tries,8)),job.id);

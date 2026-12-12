@@ -43,6 +43,7 @@ test('landing pre-fills independent codes, start claims them only for the initia
   assert.match(await receive(a,first),/bienvenida/);
   assert.match(await receive(b,first),/ya se usó/);
   assert.match(await receive(b,second),/bienvenida/);
+  await receive(a,'texto');await receive(b,'texto');
   await receive(a,'Tengo turno el martes. Sólo puedo ir el jueves.');
   await receive(b,'PRUEBA');
   await receive(b,'CAMBIAR');
@@ -63,9 +64,10 @@ test('text mode, duplicate deliveries and a global 50-attempt audio budget acros
   const {pilot,receive}=setup(t,{now:()=>clock,transcribe:async()=>{calls++;return 'Cambiar turno';}});
   const a=randomUUID(), b=randomUUID();
   await receive(a,'START');await receive(b,'START');
-  await receive(a,'TEXTO');
+  await receive(a,'TEXTO');await receive(b,'texto');
+  await receive(a,'desactivar micrófono');
   assert.match(await receive(a,voice),/Elegiste usar texto/);assert.equal(calls,0);
-  await receive(a,'AUDIO');
+  await receive(a,'activar micrófono');
   const same=input(a,voice);pilot.accept(same);await pilot.drain();pilot.accept(same);await pilot.drain();
   assert.equal(calls,1);
   for(let i=0;i<49;i++) await receive(i%2?a:b,voice);
@@ -96,6 +98,8 @@ test('migrates the original encrypted chat, pending replies and legacy email inv
   try {
     await pilot.drain();assert.deepEqual(sent.at(-1),{chat:original,text:'Respuesta previa'});
     pilot.accept(input(randomUUID(),'START legacy'));await pilot.drain();assert.match(sent.at(-1).text,/ya se usó/);
+    pilot.accept(input(original,'MENÚ'));await pilot.drain();assert.match(sent.at(-1).text,/Cómo querés que te responda/);
+    pilot.accept(input(original,'texto'));await pilot.drain();
     pilot.accept(input(original,'CONFIRMAR'));await pilot.drain();assert.deepEqual(sent.at(-1),{chat:original,text:'Viernes'});
   } finally {pilot.close();rmSync(path);}
 });

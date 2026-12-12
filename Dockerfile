@@ -1,5 +1,5 @@
 FROM node:24-alpine
-RUN apk add --no-cache ffmpeg
+RUN apk add --no-cache ffmpeg espeak-ng
 WORKDIR /app
 COPY --chown=node:node package*.json ./
 RUN npm ci --omit=dev --ignore-scripts

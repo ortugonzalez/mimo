@@ -58,7 +58,7 @@ export function createPreparationServer(config = {}) {
           return json(response, 400, { error: 'invalid_message' });
         }
         return json(response, 200, { simulated: true, task_completed: false,
-          reply: 'Prueba local recibida. La función del producto todavía no está definida.' });
+          reply: '¿Cómo querés que MIMO te responda? Podés elegir audio o texto.' });
       }
       if (request.method === 'POST' && path === '/api/linq/webhook') {
         if (!config.webhookSecret) return json(response, 503, { error: 'integration_not_configured' });
@@ -98,6 +98,7 @@ const assets = new Map([
   ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/mimo.js', 'mimo.js', 'text/javascript; charset=utf-8'],
   ['/mimo.css', 'mimo.css', 'text/css; charset=utf-8'],
+  ['/mimo-bienvenida.wav', 'bienvenida.wav', 'audio/wav'],
   ['/mimo-ejemplo.wav', 'ejemplo.wav', 'audio/wav'],
 ].map(([path, file, type]) => [path, {
   type, content: readFileSync(new URL('./onboarding/' + file, import.meta.url))

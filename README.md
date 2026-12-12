@@ -1,12 +1,12 @@
 # MIMO
 
-MIMO ayuda a preparar por iMessage un pedido para cambiar un turno. Está pensado para personas que tartamudean o prefieren dictar. Cada persona revisa su borrador, decide cómo expresarse y reenvía el mensaje a la secretaría desde su teléfono.
+MIMO permite usar iMessage hablando y escuchando. Podés dictar un mensaje para alguien de confianza, escuchar el borrador y corregirlo a tu ritmo. También podés pegar un texto para que MIMO lo lea en voz alta.
 
 [Abrir MIMO](https://mimo.xbgh9n.easypanel.host/)
 
 ## Probar en un iPhone
 
-Abrí la web y tocá **Abrir iMessage**. Enviá el mensaje preparado. MIMO te da la bienvenida en ese chat. Podés escribir **PRUEBA** para ensayar con un caso ficticio, **AJUSTES** para elegir audio o texto y **CAMBIAR** para corregir un borrador. La secretaría confirma el turno. La demo web también permite ensayar con contactos y horarios ficticios.
+Abrí la web y tocá **Abrir iMessage**. Enviá el mensaje preparado. La bienvenida llega por escrito y con una nota de voz. Decí **audio** o **texto**, o enviá **1** o **2**. MIMO recuerda tu elección en ese chat. Probá decir «Quiero escribirle a mi hija» y dictar el mensaje. Después de confirmar, vos elegís el contacto en Mensajes y lo reenviás. Para cambiar tu elección, decí **cambiar formato**.
 
 ## Ejecutar en tu computadora
 
@@ -30,7 +30,7 @@ Abrí http://127.0.0.1:3000. El servidor HTTP, el flujo de iMessage y el procesa
 
 ## Conectar una línea propia
 
-En el servidor, configurá las variables de [.env.example](.env.example). Para mensajes reales necesitás una línea Linq, una clave API, el secreto de firma y una suscripción HTTPS a `message.received`. La ruta es `/api/linq/webhook?version=2026-02-03`. Para transcribir necesitás una clave de OpenAI y FFmpeg. La imagen Docker incluye FFmpeg. La base SQLite necesita un directorio persistente escribible por el proceso.
+En el servidor, configurá las variables de [.env.example](.env.example). Para mensajes reales necesitás una línea Linq, una clave API, el secreto de firma y una suscripción HTTPS a `message.received`. La ruta es `/api/linq/webhook?version=2026-02-03`. Para transcribir necesitás una clave de OpenAI y FFmpeg. Para producir las notas de voz, la imagen Docker incluye eSpeak NG en español y FFmpeg. La síntesis se ejecuta en el servidor. La base SQLite necesita un directorio persistente escribible por el proceso.
 
 Usá una clave aleatoria de 32 bytes en hexadecimal en `PILOT_DATA_KEY` y conservala para poder abrir los borradores entre reinicios. Podés crearla localmente con `openssl rand -hex 32`. Habilitá `ENABLE_REAL_REPLIES` y `ENABLE_LIVE_OPENAI` cuando tu servidor esté listo. Las credenciales se configuran fuera de Git.
 

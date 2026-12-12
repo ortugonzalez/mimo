@@ -3,9 +3,9 @@ const landing = app.innerHTML;
 const providers = ['Google', 'Microsoft / Outlook', 'iCloud'];
 const services = ['Correo', 'Calendario personal', 'Contactos'];
 const descriptions = ['Leer, buscar, preparar y enviar correos confirmados.', 'Consultar y cambiar eventos que confirmes.', 'Elegir a quién escribirle.'];
-const people = ['Secretaría del centro', 'Recepción del consultorio'];
+const people = ['Ana', 'Mi vecino', 'Mi hermana', 'Recepción del consultorio'];
 const storageKey = 'mimo.demo.preferences.v1';
-const sample = 'Hola. Necesito cambiar mi turno del martes. ¿Tienen horario el jueves después de las cuatro?';
+const sample = '¿Me acompañás al banco el jueves? Quiero ir con vos.';
 let state;
 let view;
 function reset() {
@@ -31,6 +31,7 @@ const check = (id, label, on = false) => `<label><input id="${id}" type="checkbo
 function panel(step, title, html) {
   app.innerHTML = `<section class="panel"><p class="eyebrow">${step}</p><h2 tabindex="-1">${title}</h2>${html}</section>`;
   app.querySelector('h2').focus();
+  if (state.output==='audio') speak(app.innerText);
 }
 function remember() {
   try {
@@ -47,7 +48,9 @@ function show(next) {
     case 'start':
       return panel('iMessage · Simulación', 'Abrí tu chat con MIMO', '<p>En tu iPhone, este paso abriría Mensajes. Acá podés probarlo en el navegador.</p>' + actions(button('hello','Enviar START de prueba')));
     case 'hello':
-      return panel('iMessage · Simulación', 'Hola, soy MIMO', '<p class="bubble own">START</p><p class="bubble">Podés hablarme a tu ritmo. Vamos a preparar un pedido para cambiar un turno.</p><p class="bubble">Primero elegí cómo querés usar MIMO. Después volvemos a este chat.</p>' + actions(button('contact','Preparar el pedido'),button('preferences','Configurar conexiones de ejemplo','alt')));
+      return panel('iMessage · Simulación', '¿Cómo querés que te responda?', '<audio controls src="/mimo-bienvenida.wav" aria-label="Escuchar la pregunta"></audio>' + actions(button('voiceReply','Por audio'),button('textReply','Por texto','alt')));
+    case 'ready':
+      return panel('iMessage · Simulación','¿Qué querés hacer?', '<p>Podés preparar un mensaje para alguien de confianza.</p>' + actions(button('contact','Preparar un mensaje'),button('preferences','Ver conexiones de ejemplo','alt'),button('hello','Cambiar cómo me responde','quiet')));
     case 'preferences':
       return panel('Configuración · Tu forma de comunicarte', '¿Cómo querés empezar?', '<p>Podés probar con un audio de ejemplo o escribir. Siempre vas a poder revisar el mensaje.</p>' +
         select('input','Para mi primer pedido',['Audio de ejemplo','Texto'],state.input === 'audio' ? 'Audio de ejemplo' : 'Texto') +
@@ -87,33 +90,26 @@ function show(next) {
         actions(button('saveDefaults','Volver al chat'),button('providers','Revisar conexiones','quiet')));
     }
     case 'contact':
-      return panel('iMessage · Simulación','¿Quién gestiona el turno?', '<p class="bubble">' +
+      return panel('iMessage · Simulación','¿A quién querés escribirle?', '<p class="bubble">' +
         (Object.values(state.providers).some(s => s.includes('Contactos')) ? 'Estos son tus contactos de la cuenta simulada.' : 'Podés practicar con estos contactos ficticios.') + '</p>' +
         select('person','Destinatario de ejemplo',people,state.person) + actions(button('pick','Usar este contacto'),button('defaults','Volver','quiet')));
     case 'compose':
-      return panel('iMessage · Simulación','¿Qué querés decirle?', '<p class="bubble">Vamos a pedir el cambio a ' + esc(state.person) + '.</p>' +
-        (state.input === 'audio' ? '<div class="card"><b>Audio de ejemplo</b><audio controls preload="none" src="/mimo-ejemplo.wav" aria-label="Escuchar pedido de ejemplo"></audio><p>“Tengo turno el martes. Sólo puedo ir el jueves después de las cuatro.”</p></div>' : '') +
+      return panel('iMessage · Simulación','¿Qué querés decirle?', '<p class="bubble">Tu mensaje es para ' + esc(state.person) + '.</p>' +
+        (state.input === 'audio' ? '<div class="card"><b>Audio de ejemplo</b><audio controls preload="none" src="/mimo-ejemplo.wav" aria-label="Escuchar pedido de ejemplo"></audio><p>“¿Me acompañás al banco el jueves? Quiero ir con vos.”</p></div>' : '') +
         (state.input === 'texto' ? '<label for="body">Tu mensaje</label><textarea maxlength="600" id="body">' + esc(state.message) + '</textarea>' : '') +
         actions(button('preview',state.input === 'audio' ? 'Usar este audio de ejemplo' : 'Ver vista previa'),button('toggleInput',state.input === 'audio' ? 'Escribir mi mensaje' : 'Usar audio de ejemplo','alt'),button('contact','Cambiar contacto','quiet')));
     case 'preview': {
       const voice = localSpanishVoice();
       return panel('Primer mensaje · Vista previa','¿Así lo querés decir?', '<div class="card"><p class="to">Para ' + esc(state.person) + '</p><blockquote>' + esc(state.message) + '</blockquote></div>' +
         (voice ? button('listen','Escuchar vista previa','alt') : '') +
-        '<p>En un envío real, saldría desde la línea de MIMO en tu nombre.</p><p class="note">En el ensayo podés ver una respuesta ficticia de la secretaría.</p>' +
+        '<p>En iMessage recibís tu borrador y elegís a quién reenviarlo.</p>' +
         actions(button('done','Confirmar en la demo'),button('edit','Cambiar','alt'),button('cancel','Cancelar','quiet')));
     }
     case 'edit':
       return panel('Primer mensaje · Corrección','¿Qué querés cambiar?',select('person','Destinatario',people,state.person) +
         '<label for="body">Mensaje</label><textarea id="body" maxlength="600">' + esc(state.message) + '</textarea>' + actions(button('revise','Revisar cambios'),button('backPreview','Descartar cambios','alt')));
     case 'done':
-      return panel('Secretaría de ejemplo · Simulación','La secretaría te ofrece dos horarios','<p class="bubble">El jueves tenemos 16:30 y 17:15. ¿Cuál te sirve?</p>' +
-        actions(button('firstSlot','Elegir 16:30'),button('secondSlot','Elegir 17:15','alt'),button('cancel','Cancelar','quiet')));
-    case 'slot':
-      return panel('Vista previa · Simulación','¿Aceptás este horario?', '<div class="card"><p>Para ' + esc(state.person) + '</p><blockquote>Me sirve el jueves a las ' + state.slot + '. ¿Me confirman el cambio?</blockquote></div>' +
-        actions(button('receipt','Confirmar en la demo'),button('done','Elegir otro horario','alt'),button('cancel','Cancelar','quiet')));
-    case 'receipt':
-      return panel('Respuesta ficticia','Terminaste el ensayo', '<p class="bubble">Confirmado. Tu nuevo turno sería el jueves a las ' + state.slot + '.</p><p>En una gestión real, la secretaría tiene que confirmar el cambio.</p>' +
-        actions(button('again','Probar otro pedido'),button('forget','Borrar preferencias y volver al inicio','quiet')));
+      return panel('Simulación','Tu mensaje está listo', '<blockquote>'+esc(state.message)+'</blockquote><p>En tu chat, mantené presionado el mensaje y elegí Más y Reenviar.</p>'+actions(button('again','Preparar otro mensaje'),button('hello','Cambiar cómo me responde','alt')));
     case 'cancel':
       return panel('Fin de la prueba',view === 'done' ? 'Confirmaste tu borrador' : 'Cancelaste el mensaje','<p>El ensayo terminó sin enviar mensajes.</p>' +
         actions(button('again','Probar otro mensaje'),button('providers','Gestionar conexiones','alt'),button('forget','Borrar preferencias y volver al inicio','quiet')));
@@ -121,6 +117,16 @@ function show(next) {
 }
 function localSpanishVoice() {
   return window.speechSynthesis?.getVoices().find(v => v.localService && /^es\b/i.test(v.lang));
+}
+function speak(text) {
+  const voice=localSpanishVoice();
+  if (!voice) return false;
+  const speech=new SpeechSynthesisUtterance(text);
+  speech.voice=voice;
+  speech.lang=voice.lang;
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(speech);
+  return true;
 }
 localSpanishVoice();
 app.addEventListener('click', event => {
@@ -132,6 +138,12 @@ app.addEventListener('click', event => {
     return show('permissions');
   }
   switch (action) {
+    case 'voiceReply':
+    case 'textReply':
+      state.output=action==='voiceReply'?'audio':'texto';
+      show('ready');
+      if (state.output==='audio' && !localSpanishVoice()) app.querySelector('.panel').insertAdjacentHTML('beforeend','<p>Este navegador no tiene voz local en español. En iMessage recibís las respuestas grabadas.</p><audio controls src="/mimo-bienvenida.wav" aria-label="Escuchar cómo usar el chat"></audio>');
+      return;
     case 'listen': {
       const voice = localSpanishVoice();
       if (!voice) return;
@@ -192,10 +204,6 @@ app.addEventListener('click', event => {
     }
     case 'backPreview': return show('preview');
     case 'done': remember(); return show('done');
-    case 'firstSlot':
-    case 'secondSlot':
-      state.slot = action === 'firstSlot' ? '16:30' : '17:15';
-      return show('slot');
     case 'again': state.message = sample; return show('contact');
     case 'forget':
       state.memory = false;

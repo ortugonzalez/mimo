@@ -17,6 +17,7 @@ test('only the invited inbound chat can transcribe, review and prepare a respons
   try {
     await receive(event('hola'));assert.equal(sent.length,0);
     await receive(event('START TEST1234'));assert.match(sent.at(-1).text,/audio/);
+    await receive(event('texto'));
     const audio=event('');audio.data.parts=[{type:'media',mime_type:'audio/mp4',url:'https://cdn.linqapp.com/example.m4a'}];
     await receive({...audio,data:{...audio.data,chat:{...audio.data.chat,id:randomUUID()}}});assert.equal(audioCount,0);
     await receive(audio);await receive(audio);assert.equal(audioCount,1);assert.match(sent.at(-1).text,/jueves/);

@@ -36,7 +36,7 @@ function fixture(t,granted=[services.calendario]) {
 const paramsFrom = reply => new URL(reply.slice(reply.indexOf('https://accounts.google.com'))).searchParams;
 test('Google reads stay scoped, expired access has a recovery, cancelling invalidates its handoff',async t=>{
   const {a,pilot,say,advance,expire}=fixture(t,Object.values(services));
-  await say(a,'START');
+  await say(a,'START');await say(a,'texto');
   const first=paramsFrom(await say(a,'permiso todos'));
   await say(a,'CANCELAR');
   await assert.rejects(pilot.googleCallback(new URLSearchParams({state:first.get('state'),code:'test'})));
@@ -52,8 +52,9 @@ test('Google reads stay scoped, expired access has a recovery, cancelling invali
 });
 test('interactive menus start Google consent, verify chat ownership and scope, consult and revoke',async t=>{
   const {a,b,pilot,say,calls}=fixture(t);
-  assert.match(await say(a,'START'),/3 · Mis conexiones/);
-  await say(b,'START');
+  assert.match(await say(a,'START'),/Cómo querés que te responda/);
+  assert.match(await say(a,'texto'),/3 · Mis conexiones/);
+  await say(b,'START');await say(b,'texto');
   assert.match(await say(a,[{type:'media',mime_type:'audio/m4a'}]),/sin conectar/);
   assert.match(await say(a,'1'),/Google · Sin cuenta/);
   assert.match(await say(a,'4'),/Los tres/);
@@ -77,7 +78,7 @@ test('interactive menus start Google consent, verify chat ownership and scope, c
 });
 test('expired, cancelled or superseded links never become active accounts; menus preserve a draft',async t=>{
   const {a,pilot,say,advance,calls}=fixture(t);
-  await say(a,'START');
+  await say(a,'START');await say(a,'texto');
   await say(a,'Tengo turno el viernes y sólo puedo ir el lunes.');
   const first=paramsFrom(await say(a,'quiero conectar mi agenda'));
   const second=paramsFrom(await say(a,'conectar mi calendario'));
@@ -91,7 +92,7 @@ test('expired, cancelled or superseded links never become active accounts; menus
 });
 test('callback only returns a chat confirmation after the OAuth exchange, unclaimed grants stay inactive',async t=>{
   const {a,pilot,say,line}=fixture(t);
-  await say(a,'START');
+  await say(a,'START');await say(a,'texto');
   const params=paramsFrom(await say(a,'conectar calendario'));
   const server=createPreparationServer({pilot,phone:line});
   await new Promise(ok=>server.listen(0,'127.0.0.1',ok));

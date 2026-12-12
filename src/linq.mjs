@@ -1,3 +1,4 @@
+import { renderSpeech } from './speech.mjs';
 import { spawn } from 'node:child_process';
 const base = 'https://api.linqapp.com/api/partner/v3';
 async function checked(url, options) {
@@ -21,6 +22,16 @@ export function adapters(linqKey,openaiKey) {
   return {
     async send(chat,text,id) {
       await checked(base+'/chats/'+encodeURIComponent(chat)+'/messages',{method:'POST',headers:{...auth,'Content-Type':'application/json','Idempotency-Key':id},body:JSON.stringify({message:{parts:[{type:'text',value:text}]}})});
+    },
+    async prepareVoice(text) {
+      const file=await renderSpeech(text);
+      const upload=await (await checked(base+'/attachments',{method:'POST',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify({filename:'mimo.mp3',content_type:'audio/mpeg',size_bytes:file.length})})).json();
+      if (!upload.attachment_id || new URL(upload.upload_url).protocol!=='https:') throw new Error('Invalid upload');
+      await checked(upload.upload_url,{method:'PUT',headers:upload.required_headers,body:file});
+      return upload.attachment_id;
+    },
+    async sendVoice(chat,attachment) {
+      await checked(base+'/chats/'+encodeURIComponent(chat)+'/voicememo',{method:'POST',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify({attachment_id:attachment})});
     },
     async transcribe(media) {
       let source=media.url;

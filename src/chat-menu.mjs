@@ -1,17 +1,18 @@
+import { personalMessage } from './personal-message.mjs';
 import { appointment } from './turno.mjs';
 import { services } from './google.mjs';
 
 const norm = text => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[¿?¡!.,;:]/g,'').replace(/\s+/g,' ').trim();
 const menus={
-  home:'1 · Preparar mi pedido\n2 · Probar con un ejemplo\n3 · Mis conexiones',
-  connections:'1 · Google (correo, calendario, contactos)\n2 · Audio y texto\n3 · Otros accesos\n0 · Volver',
+  home:'1 · Preparar un mensaje\n2 · Probar con un ejemplo\n3 · Mis conexiones\n4 · Escuchar un texto',
+  connections:'1 · Google (correo, calendario, contactos)\n2 · Cómo me responde MIMO\n3 · Otros accesos\n0 · Volver',
   google:'1 · Correo sin leer\n2 · Próximo evento\n3 · Buscar contacto\n4 · Elegir permisos\n5 · Desconectar Google\n0 · Volver',
   scopes:'1 · Correo\n2 · Calendario\n3 · Contactos\n4 · Los tres\n0 · Volver',
   audio:'1 · Audio y texto\n2 · Sólo texto\n0 · Volver',
   revoke:'1 · Sí, desconectar\n2 · Mantener mi conexión'
 };
 const numbers={
-  home:['pedido','prueba','conexiones'],connections:['google','modo','otros'],
+  home:['pedido','prueba','conexiones','leer'],connections:['google','modo','otros'],
   google:['correo','calendario','contactos','permisos','desconectar'],
   scopes:['permiso correo','permiso calendario','permiso contactos','permiso todos'],
   audio:['audio','texto'],revoke:['si','no']
@@ -30,13 +31,44 @@ const aliases=new Map(Object.entries({
   'desconectar google':'desconectar','solo texto':'texto','audio y texto':'audio','otros accesos':'otros',
   'navegador':'otros','safari':'otros','chrome':'otros','icloud':'otros','outlook':'otros','microsoft':'otros'
 }));
-const example='Tengo turno el martes. Sólo puedo ir el jueves después de las cuatro.';
+const choice='¿Cómo querés que te responda? Decí «audio» o «texto». También podés mandar 1 para audio o 2 para texto. Si mandás una nota de voz, OpenAI la transcribe.';
+const welcome='Te doy la bienvenida a MIMO. '+choice;
+const intro='Podés dictar un mensaje para quien elijas. Por ejemplo, decí «quiero escribirle a mi hija». Vas a poder revisarlo antes de reenviarlo. Con Google también podés consultar tu próximo evento, correo sin leer o contactos. También podés decir «leeme esto» y pegar un texto para escucharlo. Para cambiar cómo te respondo, decí «cambiar formato».';
+function preference(words) {
+  if (/^(?:1|uno|una)$/.test(words)) return 'audio';
+  if (/^(?:2|dos)$/.test(words)) return 'texto';
+  const match=/^(?:(?:yo )?(?:prefiero|quiero|elijo) |respondeme |hablame )?(?:que me respondas )?(?:(?:por|en|con) )?(audio|voz|texto)(?: por favor)?$/.exec(words);
+  return match ? (match[1]==='texto'?'texto':'audio') : null;
+}
+const example='Para Ana: ¿Me acompañás al banco el jueves? Quiero ir con vos.';
 
 export async function chatTurn(who,input,google,owner,notice) {
   const conversation=who.conversation || {stage:'request',draft:''};
   const reply=(text,screen=who.screen)=>{who.screen=screen;return {state:conversation,replies:[text]};};
-  if (notice) return reply(notice);
   const text=input.trim();
+  const normalized=norm(text);
+  if (!who.replyFormat || who.screen==='replyChoice') {
+    const selected=preference(normalized.replace(/\b(\w+)(?:[ -]+\1)+\b/g,'$1'));
+    if (notice || !selected) return {...reply((notice?notice+' ':'')+welcome,'replyChoice'),format:'both'};
+    who.replyFormat=selected;
+    return reply('Listo. Voy a responderte por '+selected+'. '+intro+'\n\n'+menus.home,'home');
+  }
+  if (notice) return reply(notice);
+  const reading=/^(?:leeme|léeme|leé|lee)\s+(?:esto|este texto)\s*[:.,]\s*(.+)$/is.exec(text);
+  if (reading || who.screen==='reading' && !['menu','volver','cancelar','0','start'].includes(normalized)) {
+    return {...reply(reading?reading[1]:text,'home'),format:'audio'};
+  }
+  if (['cambiar formato','formato','modo','cambiar voz','cambiar respuesta'].includes(normalized)) {
+    return {...reply(choice,'replyChoice'),format:'both'};
+  }
+  if (['audio','texto'].includes(normalized) || /^(?:respondeme|prefiero) /.test(normalized) && preference(normalized)) {
+    who.replyFormat=preference(normalized);
+    return reply('Listo. Voy a responderte por '+who.replyFormat+'.');
+  }
+  if (['desactivar microfono','activar microfono'].includes(normalized)) {
+    who.mode=normalized==='activar microfono'?'audio':'texto';
+    return reply(who.mode==='audio'?'Podés volver a mandarme notas de voz.':'Desactivé la entrada por voz. Podés escribir ACTIVAR MICRÓFONO para volver a usarla.');
+  }
   const ticket=/^VINCULAR ([A-Za-z0-9_-]{43})$/i.exec(text);
   const googleMenu=()=>{
     const a=google.status(owner);
@@ -57,11 +89,12 @@ export async function chatTurn(who,input,google,owner,notice) {
   if (cmd==='volver') cmd=({scopes:'google',search:'google',revoke:'google',google:'conexiones',audio:'conexiones',other:'conexiones'})[who.screen] || 'menu';
   if (cmd==='start' || cmd==='menu') {
     const title=!who.conversation ? '¡Te doy la bienvenida a MIMO!' : 'Estás en MIMO.';
-    return reply(title+' Te ayudo a pedir otro turno. Vos revisás y reenviás el mensaje. La secretaría confirma el horario.\n\n'+menus.home+'\n\nCon Google podés consultar correo, calendario y contactos. El piloto no envía correos ni cambia eventos. Respondé con un número o contame tu pedido. OpenAI transcribe los audios.','home');
+    return reply(title+' '+intro+'\n\n'+menus.home,'home');
   }
+  if (cmd==='leer' || ['leeme esto','lee esto','escuchar un texto','leer en voz alta'].includes(cmd)) return reply('Pegá el texto en tu próximo mensaje y te lo leo.','reading');
   if (cmd==='conexiones') {
     const a=google.status(owner);
-    return reply('Mis conexiones\niMessage: activo en este chat.\nGoogle: '+(a.expired?'permiso vencido':a.email?a.enabled.join(', '):'sin conectar')+'.\nEntrada: '+(who.mode==='texto'?'sólo texto':'audio y texto')+'.\n\n'+menus.connections,'connections');
+    return reply('Mis conexiones\niMessage: activo en este chat.\nGoogle: '+(a.expired?'permiso vencido':a.email?a.enabled.join(', '):'sin conectar')+'.\nEntrada: '+(who.mode==='texto'?'sólo texto':'audio y texto')+'. Respuestas: '+who.replyFormat+'.\n\n'+menus.connections,'connections');
   }
   if (cmd==='google') return reply(googleMenu(),'google');
   if (cmd==='permisos') return reply('¿Qué querés consultar desde este chat? Google te pedirá acceso de lectura. En el piloto entran las cuentas de prueba habilitadas.\n'+menus.scopes,'scopes');
@@ -78,11 +111,7 @@ export async function chatTurn(who,input,google,owner,notice) {
     const message=['si','confirmar','si desconectar'].includes(cmd) ? await google.revoke(owner) : 'La conexión sigue activa.';
     return reply(message+'\n'+menus.google,'google');
   }
-  if (cmd==='modo') return reply('¿Cómo querés hablar con MIMO? OpenAI transcribe los audios de hasta dos minutos.\n'+menus.audio,'audio');
-  if (['audio','texto'].includes(cmd)) {
-    who.mode=cmd;
-    return reply('Listo. Vas a usar '+(cmd==='texto'?'sólo texto':'audio y texto')+'. Podés seguir con tu pedido o volver al MENÚ.',null);
-  }
+  if (cmd==='modo') return {...reply(choice,'replyChoice'),format:'both'};
   if (cmd==='otros') return reply('iCloud, Microsoft y el navegador personal todavía no se pueden conectar. Para elegir a quién enviar tu pedido usás Reenviar en Mensajes.\n\n'+menus.connections,'connections');
   if (cmd==='olvidar') {
     who.screen=null;who.mode='texto';delete who.beforePractice;
@@ -91,8 +120,8 @@ export async function chatTurn(who,input,google,owner,notice) {
   if (cmd==='pedido' || cmd==='listo') {
     const current=who.beforePractice || conversation;
     delete who.beforePractice;who.screen=null;
-    const hint={request:'¿Qué turno querés cambiar y cuándo podés ir?',review:'Tu borrador: '+current.draft+'\nRespondé CONFIRMAR, CAMBIAR o CANCELAR.',availability:'¿Qué disponibilidad querés indicar?',office:'Compartime la respuesta de la secretaría.',answer:'¿Qué opción querés aceptar?',edit:'¿Cómo querés que quede el mensaje?'};
-    return {state:current,replies:[hint[current.stage] || hint.request]};
+    const hint={request:'¿A quién querés escribirle? Por ejemplo, decí «quiero escribirle a mi hija».',recipient:'¿A quién va dirigido?',body:'¿Qué querés decirle?',review:'Tu borrador: '+current.draft+'\nRespondé CONFIRMAR, CAMBIAR o CANCELAR.',availability:'¿Qué disponibilidad querés indicar?',office:'Compartime la respuesta de la secretaría.',answer:'¿Qué opción querés aceptar?',edit:'¿Cómo querés que quede el mensaje?'};
+    return current.stage==='request' ? {state:{kind:'message',stage:'recipient',draft:''},replies:['¿A quién querés escribirle? Podés decir su nombre o algo como «mi hija».']} : {state:current,replies:[hint[current.stage] || hint.request]};
   }
   const lookup=/^buscar contacto\s+(.+)$/i.exec(text);
   const lookupName=lookup?.[1] || (who.screen==='search' && !['menu','volver','0','cancelar'].includes(cmd) ? text : '');
@@ -106,7 +135,7 @@ export async function chatTurn(who,input,google,owner,notice) {
     google.cancel(owner);
     return reply('Cancelé la configuración en curso. Tu pedido y los permisos anteriores siguen disponibles.\n'+menus.home,'home');
   }
-  const isTask=/\b(turno|cita|reprogramar)\b/.test(cmd) || (who.screen==='home' && ['confirmar','cancelar','cambiar'].includes(cmd));
+  const isTask=/\b(turno|cita|reprogramar|escribirle|mensaje para)\b/.test(cmd) || (who.screen==='home' && ['confirmar','cancelar','cambiar'].includes(cmd));
   if (cmd!=='prueba' && who.screen && (cmd==='opcion invalida' || (who.screen!=='home' && !isTask))) {
     return reply('Elegí una opción o escribí MENÚ.\n'+(menus[who.screen] || menus.home));
   }
@@ -114,8 +143,13 @@ export async function chatTurn(who,input,google,owner,notice) {
   const practice=cmd==='prueba';
   if (practice && !who.beforePractice) who.beforePractice=conversation;
   const reviewAction=conversation.stage==='review' ? ({'1':'confirmar','2':'cambiar','3':'cancelar'})[cmd] : null;
-  const step=appointment(practice?{stage:'request'}:conversation,practice?example:reviewAction || text);
+  const value=practice?example:reviewAction || (['confirmar','cambiar','cancelar'].includes(cmd)?cmd:text);
+  const continuingAppointment=conversation.kind!=='message' && conversation.stage!=='request';
+  const addressed=/^(?:mensaje\s+)?para\s+.+:|(?:escribirle a|mensaje (?:para|a))\s/i.test(text);
+  const useAppointment=!practice && (continuingAppointment || (conversation.kind!=='message' && !addressed && /\b(turno|cita|reprogramar)\b/i.test(text)));
+  const step=useAppointment ? appointment(practice?{stage:'request'}:conversation,value) : personalMessage(practice?{stage:'request'}:conversation,value);
   const replies=[(practice?'Ensayo con datos ficticios.\n\n':'')+step.reply];
   if (step.state.stage==='office' && conversation.stage==='review') replies.push(step.state.draft);
-  return {state:step.state,replies};
+  if (step.copy) replies.push(step.copy);
+  return {state:step.state,replies,copyDraft:replies.length>1};
 }
