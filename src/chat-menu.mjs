@@ -31,6 +31,7 @@ const aliases=new Map(Object.entries({
   'desconectar google':'desconectar','solo texto':'texto','audio y texto':'audio','otros accesos':'otros',
   'navegador':'otros','safari':'otros','chrome':'otros','icloud':'otros','outlook':'otros','microsoft':'otros'
 }));
+const googleQuestion='¿Querés conectar Google? Respondé sí o no. En Google elegís si querés compartir correo, calendario o contactos.';
 const choice='¿Cómo querés que te responda? Decí «audio» o «texto». También podés mandar 1 para audio o 2 para texto. Si mandás una nota de voz, OpenAI la transcribe.';
 const welcome='Te doy la bienvenida a MIMO. '+choice;
 const intro='Podés dictar un mensaje para quien elijas. Por ejemplo, decí «quiero escribirle a mi hija». Vas a poder revisarlo antes de reenviarlo. Con Google también podés consultar tu próximo evento, correo sin leer o contactos. También podés decir «leeme esto» y pegar un texto para escucharlo. Para cambiar cómo te respondo, decí «cambiar formato».';
@@ -50,10 +51,18 @@ export async function chatTurn(who,input,google,owner,notice) {
   if (!who.replyFormat || who.screen==='replyChoice') {
     const selected=preference(normalized.replace(/\b(\w+)(?:[ -]+\1)+\b/g,'$1'));
     if (notice || !selected) return {...reply((notice?notice+' ':'')+welcome,'replyChoice'),format:'both'};
+    const first=!who.replyFormat;
     who.replyFormat=selected;
+    if (first && google.status(owner).ready && !google.status(owner).email) return reply('Listo. Voy a responderte por '+selected+'. '+googleQuestion,'googleOffer');
     return reply('Listo. Voy a responderte por '+selected+'. '+intro+'\n\n'+menus.home,'home');
   }
   if (notice) return reply(notice);
+  const connectLink=(wanted=Object.keys(services))=>({...reply(google.start(owner,wanted),'google'),format:'texto'});
+  if (who.screen==='googleOffer') {
+    if (/^(?:si|sisi|si si|claro|dale|bueno|acepto|conectar|1|uno)(?: por favor)?$/.test(normalized)) return connectLink();
+    if (/^(?:no|no gracias|ahora no|despues|omitir|2|dos)$/.test(normalized)) return reply('Podés conectar Google después. '+intro+'\n'+menus.home,'home');
+    who.screen='home';
+  }
   const reading=/^(?:leeme|léeme|leé|lee)\s+(?:esto|este texto)\s*[:.,]\s*(.+)$/is.exec(text);
   if (reading || who.screen==='reading' && !['menu','volver','cancelar','0','start'].includes(normalized)) {
     return {...reply(reading?reading[1]:text,'home'),format:'audio'};
@@ -94,14 +103,18 @@ export async function chatTurn(who,input,google,owner,notice) {
   if (cmd==='leer' || ['leeme esto','lee esto','escuchar un texto','leer en voz alta'].includes(cmd)) return reply('Pegá el texto en tu próximo mensaje y te lo leo.','reading');
   if (cmd==='conexiones') {
     const a=google.status(owner);
+    if (!a.email || a.expired) return reply((a.expired?'El permiso venció. ':'')+googleQuestion,'googleOffer');
     return reply('Mis conexiones\niMessage: activo en este chat.\nGoogle: '+(a.expired?'permiso vencido':a.email?a.enabled.join(', '):'sin conectar')+'.\nEntrada: '+(who.mode==='texto'?'sólo texto':'audio y texto')+'. Respuestas: '+who.replyFormat+'.\n\n'+menus.connections,'connections');
   }
-  if (cmd==='google') return reply(googleMenu(),'google');
-  if (cmd==='permisos') return reply('¿Qué querés consultar desde este chat? Google te pedirá acceso de lectura. En el piloto entran las cuentas de prueba habilitadas.\n'+menus.scopes,'scopes');
+  if (cmd==='google') {
+    const a=google.status(owner);
+    return a.email && !a.expired ? reply(googleMenu(),'google') : reply(googleQuestion,'googleOffer');
+  }
+  if (cmd==='permisos') return connectLink();
   if (who.screen==='scopes' && Object.hasOwn(services,cmd)) cmd='permiso '+cmd;
   if (/^permiso (correo|calendario|contactos|todos)$/.test(cmd)) {
     const service=cmd.slice(8);
-    return reply(google.start(owner,service==='todos'?Object.keys(services):[service]),'google');
+    return connectLink(service==='todos'?Object.keys(services):[service]);
   }
   if (cmd==='desconectar') {
     if (!google.status(owner).email) return reply(await google.revoke(owner)+' Para empezar de nuevo, elegí permisos.\n'+menus.google,'google');
@@ -127,7 +140,7 @@ export async function chatTurn(who,input,google,owner,notice) {
   const lookupName=lookup?.[1] || (who.screen==='search' && !['menu','volver','0','cancelar'].includes(cmd) ? text : '');
   if (lookupName || ['correo','calendario','contactos'].includes(cmd)) {
     const service=lookupName?'contactos':cmd;
-    if (!google.status(owner).enabled.includes(service)) return reply(google.start(owner,[service]),'google');
+    if (!google.status(owner).enabled.includes(service)) return connectLink([service]);
     if (service==='contactos' && !lookupName) return reply('¿Qué nombre querés buscar en tus contactos de Google? Respondé con el nombre o con VOLVER.','search');
     return reply(await google.consult(owner,service,lookupName)+'\n\n'+menus.google,'google');
   }

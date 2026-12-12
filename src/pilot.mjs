@@ -30,7 +30,7 @@ export function createPilot({ path, key, invite, line, send, prepareVoice, sendV
     return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()]).toString());
   }
   const chatKey = chat => createHmac('sha256',secret).update('chat:'+chat).digest('hex');
-  const google=googleConnections({db,seal,open,now,config:googleConfig,request:googleRequest});
+  const google=googleConnections({db,seal,open,now,config:googleConfig,request:googleRequest,ownsBrowser});
   function state(owner) {
     const row = db.prepare('SELECT data FROM sessions WHERE id=?').get(owner);
     return row && open(row.data);
@@ -63,6 +63,15 @@ export function createPilot({ path, key, invite, line, send, prepareVoice, sendV
     const expires = Math.floor(now()/1000) + 86400;
     const stamp = expires.toString(36).toUpperCase()+'-'+randomBytes(8).toString('hex').toUpperCase();
     return stamp+'-'+signature(stamp);
+  }
+  function browserProof(code) {
+    return createHmac('sha256',secret).update('browser:'+code).digest('hex');
+  }
+  function ownsBrowser(owner,cookie) {
+    if (typeof cookie!=='string' || cookie.length>160) return false;
+    const [code,proof]=cookie.split('.');
+    if (!code || proof!==browserProof(code)) return false;
+    return !!db.prepare('SELECT 1 FROM claimed WHERE id=? AND owner=? AND expires>?').get(hash(code),owner,Math.floor(now()/1000));
   }
   function claim(code,owner) {
     let expires=0;
@@ -173,5 +182,5 @@ export function createPilot({ path, key, invite, line, send, prepareVoice, sendV
   }
   const interval=setInterval(()=>{drain().catch(()=>{});},750);
   interval.unref();
-  return {issueInvite,accept,drain,googleCallback:google.callback,close(){clearInterval(interval);db.close();}};
+  return {issueInvite,browserProof,accept,drain,googleAuthorize:google.authorize,googleCallback:google.callback,close(){clearInterval(interval);db.close();}};
 }

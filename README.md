@@ -10,7 +10,7 @@ Abrí la web y tocá **Abrir iMessage**. Enviá el mensaje preparado. La bienven
 
 ## Ejecutar en tu computadora
 
-En iMessage escribí **MENÚ** para elegir un pedido, un ensayo o tus conexiones. Podés contestar con un número o por audio. **Mis conexiones → Google** permite elegir los permisos, comprobar qué cuenta vinculaste y desconectarla. La autorización abre la pantalla de Google. Para completarla, volvés al mismo chat y enviás el mensaje preparado. MIMO puede consultar cuántos mensajes tenés sin leer en Recibidos, tu próximo evento y el nombre de un contacto. Las acciones del piloto son de lectura.
+Después de elegir cómo recibir respuestas, MIMO pregunta si querés conectar Google. Si decís «sí», recibís un enlace y elegís los permisos en Google. Al volver al navegador donde empezaste, la conexión se activa para ese chat. Si abriste el enlace desde otro navegador, enviá la confirmación preparada en iMessage. Podés decir «no» y conectarte después desde **CONEXIONES**. MIMO puede consultar cuántos mensajes tenés sin leer, tu próximo evento y nombres de contactos.
 
 ### Configuración de Google para una instalación propia
 

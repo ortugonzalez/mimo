@@ -27,6 +27,14 @@ export function createPreparationServer(config = {}) {
   return createServer(async (request, response) => {
     try {
       const path = request.url?.split('?')[0];
+      if (request.method==='GET' && path.startsWith('/conectar/')) {
+        const location=config.pilot?.googleAuthorize(path.slice('/conectar/'.length));
+        response.setHeader('Cache-Control','no-store');
+        response.setHeader('Referrer-Policy','no-referrer');
+        if (location) {response.writeHead(302,{location});return response.end();}
+        response.writeHead(410,{'Content-Type':'text/html; charset=utf-8'});
+        return response.end('<html lang="es"><meta name="viewport" content="width=device-width,initial-scale=1"><h1>Este enlace venció</h1><p>Volvé a MIMO y decí «conectar Google» para recibir otro.</p></html>');
+      }
       if (request.method==='GET' && path==='/oauth/google/callback') {
         response.setHeader('Referrer-Policy','no-referrer');
         response.setHeader('Cache-Control','no-store');
@@ -35,14 +43,26 @@ export function createPreparationServer(config = {}) {
         const header='<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google · MIMO</title><main>';
         try {
           const params=new URL(request.url,'https://mimo.invalid').searchParams;
-          const result=await config.pilot.googleCallback(params);
+          const browser=request.headers.cookie?.match(/(?:^|;\s*)__Host-mimo-inicio=([^;]+)/)?.[1];
+          const result=await config.pilot.googleCallback(params,browser);
+          if (result.connected) {
+            const href=smsStartLink(config.phone)?.split('?')[0];
+            return response.end(header+'<h1>Google conectado</h1><p>Ya podés consultar '+result.enabled.join(', ')+' desde tu chat.</p><p><a href="'+href+'">Volver a iMessage</a></p></main>');
+          }
           const body=encodeURIComponent('VINCULAR '+result.confirm);
           const href=smsStartLink(config.phone)?.replace('body=START','body='+body);
           const email=result.email.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
           return response.end(header+'<h1>Volvé a tu chat de MIMO</h1><p>Cuenta: '+email+'</p><p>Permisos de lectura: '+result.enabled.join(', ')+'.</p><p>Para vincular esta cuenta, enviá el mensaje preparado desde el chat donde empezaste.</p><p><a href="'+href+'">Volver a iMessage</a></p></main>');
-        } catch {
+        } catch (error) {
           response.statusCode=400;
-          return response.end(header+'<h1>La conexión quedó sin completar</h1><p>Volvé al chat, escribí CONEXIONES y elegí Google para intentarlo de nuevo. Si ya tenés otra cuenta vinculada, desconectala antes de cambiarla.</p></main>');
+          const why={
+            'Access denied':'Google no concedió el acceso. Si tu cuenta es del trabajo o del colegio, su administrador puede limitar los permisos.',
+            'No service authorized':'Elegí al menos un permiso en Google para activar una consulta.',
+            'Account mismatch':'Ya hay otra cuenta vinculada al chat. Para cambiarla, primero decí «desconectar Google».',
+            'Expired link':'El enlace venció o ya se usó.'
+          }[error.message] || 'No pudimos completar la autorización.';
+          const retry=smsStartLink(config.phone)?.replace('body=START','body=CONECTAR%20GOOGLE');
+          return response.end(header+'<h1>Google quedó sin conectar</h1><p>'+why+'</p><p><a href="'+retry+'">Volver a MIMO para intentarlo de nuevo</a></p></main>');
         }
       }
       if (request.method === 'GET' && path === '/api/health') {
@@ -76,12 +96,14 @@ export function createPreparationServer(config = {}) {
       }
       if (request.method === 'GET' && assets.has(path)) {
         const { type, content } = assets.get(path);
+        const invite=path==='/' && config.pilot ? config.pilot.issueInvite() : '';
+        if (invite) response.setHeader('Set-Cookie','__Host-mimo-inicio='+invite+'.'+config.pilot.browserProof(invite)+'; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Lax');
         response.writeHead(200, { 'content-type': type, 'cache-control': 'no-store',
           'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
           'permissions-policy': 'microphone=(), camera=()',
           'content-security-policy': "default-src 'none'; style-src 'self'; script-src 'self'; media-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'" });
         if (path !== '/') return response.end(content);
-        const link = smsStartLink(config.phone, config.pilot?.issueInvite());
+        const link = smsStartLink(config.phone,invite);
         const channel = link ? `Si el mensaje se abre vacío, mandá START al ${config.phone} desde iMessage.` : 'Text START · falta configurar la línea';
         const start = config.pilot && link ? `<p><a class="imessage" href="${link}">Abrir iMessage</a></p><p class="note">Tocá enviar en Mensajes. MIMO te da la bienvenida y te guía en ese chat.</p>` : '';
         return response.end(content.toString('utf8').replace('<!--start-->', start).replace('<!--linq-->', channel));
@@ -96,6 +118,7 @@ export function createPreparationServer(config = {}) {
 
 const assets = new Map([
   ['/', 'index.html', 'text/html; charset=utf-8'],
+  ['/privacidad', 'privacidad.html', 'text/html; charset=utf-8'],
   ['/mimo.js', 'mimo.js', 'text/javascript; charset=utf-8'],
   ['/mimo.css', 'mimo.css', 'text/css; charset=utf-8'],
   ['/mimo-bienvenida.wav', 'bienvenida.wav', 'audio/wav'],

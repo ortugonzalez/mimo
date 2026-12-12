@@ -11,7 +11,7 @@ const lifetime = 10 * 60_000;
 const callbackPath = '/oauth/google/callback';
 const safeText = value => String(value ?? '').replace(/[\x00-\x1f\x7f]/g,' ').slice(0,120);
 
-export function googleConnections({db,seal,open,now,config={},request=fetch}) {
+export function googleConnections({db,seal,open,now,config={},request=fetch,ownsBrowser=()=>false}) {
   db.exec(`CREATE TABLE IF NOT EXISTS google_links(owner TEXT PRIMARY KEY, ticket TEXT UNIQUE, expires INTEGER, data TEXT);
     CREATE TABLE IF NOT EXISTS google_accounts(owner TEXT PRIMARY KEY, data TEXT NOT NULL);`);
   const ready = Boolean(config.id && config.secret && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(config.origin || ''));
@@ -46,12 +46,20 @@ export function googleConnections({db,seal,open,now,config={},request=fetch}) {
     const enabled=[...new Set([...(a?.enabled || []),...selected])];
     const state=random(), verifier=random();
     db.prepare('INSERT OR REPLACE INTO google_links VALUES(?,?,?,?)').run(owner,hash(state),now()+lifetime,seal({stage:'authorize',verifier,enabled}));
-    const params=new URLSearchParams({client_id:config.id,redirect_uri:redirect,response_type:'code',state,
-      scope:['openid','email',...enabled.map(s=>services[s])].join(' '),access_type:'offline',prompt:'consent select_account',
-      code_challenge:hash(verifier),code_challenge_method:'S256'});
-    return 'Vas a autorizar consultas de '+enabled.join(', ')+'. Google te muestra los permisos. Después tocá «Volver a iMessage» y enviá el mensaje preparado. El enlace dura 10 minutos.\n\nhttps://accounts.google.com/o/oauth2/v2/auth?'+params;
+    return config.origin+'/conectar/'+state;
   }
-  async function callback(params) {
+  function authorize(state) {
+    if (!ready || !/^[\w-]{43}$/.test(state)) return null;
+    const row=db.prepare('SELECT data FROM google_links WHERE ticket=? AND expires>?').get(hash(state),now());
+    if (!row) return null;
+    const {stage,enabled,verifier}=open(row.data);
+    if (stage!=='authorize') return null;
+    const params=new URLSearchParams({client_id:config.id,redirect_uri:redirect,response_type:'code',state,
+      scope:['openid','email',...enabled.map(s=>services[s])].join(' '),access_type:'offline',prompt:'consent',enable_granular_consent:'true',
+      code_challenge:hash(verifier),code_challenge_method:'S256'});
+    return 'https://accounts.google.com/o/oauth2/v2/auth?'+params;
+  }
+  async function callback(params,browser) {
     clearLinks();
     const state=params.get('state');
     if (!ready || !state) throw new Error('Invalid state');
@@ -62,22 +70,29 @@ export function googleConnections({db,seal,open,now,config={},request=fetch}) {
     // Replace the browser nonce before any await. Another attempt can supersede this one.
     const marker=random();
     db.prepare('UPDATE google_links SET ticket=? WHERE owner=?').run(marker,row.owner);
+    if (params.get('error')==='access_denied') throw new Error('Access denied');
     if (params.get('error') || !params.get('code')) throw new Error('No grant');
     const tokens=await json('https://oauth2.googleapis.com/token',form({code:params.get('code'),grant_type:'authorization_code',
       client_id:config.id,client_secret:config.secret,redirect_uri:redirect,code_verifier:flow.verifier}));
     const user=await json('https://openidconnect.googleapis.com/v1/userinfo',{headers:{Authorization:'Bearer '+tokens.access_token}});
-    if (!user.email_verified || !user.email || !user.sub || !tokens.refresh_token) throw new Error('Incomplete identity');
+    if (!user.email_verified || !user.email || !user.sub) throw new Error('Incomplete identity');
     const a=account(row.owner);
     if (a && a.sub!==user.sub) throw new Error('Account mismatch');
+    const refresh=tokens.refresh_token || (a?.sub===user.sub && a.refresh);
+    if (!refresh) throw new Error('Incomplete identity');
     const scopes=String(tokens.scope||'').split(' ');
     const enabled=flow.enabled.filter(s=>scopes.includes(services[s]));
     if (!enabled.length) throw new Error('No service authorized');
     const confirm=random();
-    const data={stage:'confirm',account:{sub:user.sub,email:user.email,enabled,refresh:tokens.refresh_token,
+    const data={stage:'confirm',account:{sub:user.sub,email:user.email,enabled,refresh,
       access:tokens.access_token,expires:now()+Number(tokens.expires_in)*1000}};
     const result=db.prepare('UPDATE google_links SET ticket=?,expires=?,data=? WHERE owner=? AND ticket=? AND expires>?')
       .run(hash(confirm),now()+lifetime,seal(data),row.owner,marker,now());
     if (!result.changes) throw new Error('Request superseded');
+    if (ownsBrowser(row.owner,browser)) {
+      finish(row.owner,confirm);
+      return {connected:true,email:user.email,enabled};
+    }
     return {confirm,email:user.email,enabled};
   }
   function finish(owner,ticket) {
@@ -135,5 +150,5 @@ export function googleConnections({db,seal,open,now,config={},request=fetch}) {
       return 'Google no pudo completar la consulta. Podés volver a intentarlo o seguir con tu pedido.';
     }
   }
-  return {status,start,callback,finish,revoke,consult,cancel};
+  return {status,start,authorize,callback,finish,revoke,consult,cancel};
 }

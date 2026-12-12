@@ -7,7 +7,7 @@ import { services } from '../src/google.mjs';
 
 function fixture(t,granted=[services.calendario]) {
   const line='+12025550100', sent=[], calls=[];
-  let stamp=100_000, failRefresh=false;
+  let stamp=Date.UTC(2026,11,12), failRefresh=false;
   const config={id:'test.apps.example',secret:'test-client',origin:'https://mimo.example'};
   const pilot=createPilot({path:':memory:',key:'ab'.repeat(32),line,now:()=>stamp,googleConfig:config,
     send:async(chat,text)=>sent.push({chat,text}),transcribe:async()=> 'opción tres',
@@ -31,11 +31,11 @@ function fixture(t,granted=[services.calendario]) {
     await pilot.drain();return sent.at(-1).text;
   }
   const a=randomUUID(),b=randomUUID();
-  return {a,b,pilot,line,calls,say,advance(ms){stamp+=ms;},expire(){failRefresh=true;}};
+  const paramsFrom=reply=>new URL(pilot.googleAuthorize(new URL(reply).pathname.split('/').pop())).searchParams;
+  return {a,b,pilot,line,calls,say,paramsFrom,advance(ms){stamp+=ms;},expire(){failRefresh=true;}};
 }
-const paramsFrom = reply => new URL(reply.slice(reply.indexOf('https://accounts.google.com'))).searchParams;
 test('Google reads stay scoped, expired access has a recovery, cancelling invalidates its handoff',async t=>{
-  const {a,pilot,say,advance,expire}=fixture(t,Object.values(services));
+  const {a,pilot,say,paramsFrom,advance,expire}=fixture(t,Object.values(services));
   await say(a,'START');await say(a,'texto');
   const first=paramsFrom(await say(a,'permiso todos'));
   await say(a,'CANCELAR');
@@ -48,17 +48,18 @@ test('Google reads stay scoped, expired access has a recovery, cancelling invali
   assert.match(await say(a,'Ana'),/Ana Ejemplo/);
   advance(3600001);expire();
   assert.match(await say(a,'calendario'),/permiso de Google venció/);
-  assert.match(await say(a,'conexiones'),/permiso vencido/);
+  assert.match(await say(a,'conexiones'),/permiso venció/i);
 });
 test('interactive menus start Google consent, verify chat ownership and scope, consult and revoke',async t=>{
-  const {a,b,pilot,say,calls}=fixture(t);
+  const {a,b,pilot,say,paramsFrom,calls}=fixture(t);
   assert.match(await say(a,'START'),/Cómo querés que te responda/);
-  assert.match(await say(a,'texto'),/3 · Mis conexiones/);
+  assert.match(await say(a,'texto'),/Querés conectar Google/);
   await say(b,'START');await say(b,'texto');
-  assert.match(await say(a,[{type:'media',mime_type:'audio/m4a'}]),/sin conectar/);
-  assert.match(await say(a,'1'),/Google · Sin cuenta/);
-  assert.match(await say(a,'4'),/Los tres/);
-  const params=paramsFrom(await say(a,'4'));
+  assert.match(await say(a,'no gracias'),/3 · Mis conexiones/);
+  assert.match(await say(a,[{type:'media',mime_type:'audio/m4a'}]),/Querés conectar Google/);
+  const link=await say(a,'sí');
+  assert.match(link,/^https:\/\/mimo\.example\/conectar\/[\w-]{43}$/);
+  const params=paramsFrom(link);
   assert.equal(params.get('code_challenge_method'),'S256');
   assert.equal(params.get('redirect_uri'),'https://mimo.example/oauth/google/callback');
   assert.ok(Object.values(services).every(s=>params.get('scope').split(' ').includes(s)));
@@ -74,10 +75,10 @@ test('interactive menus start Google consent, verify chat ownership and scope, c
   await say(a,'desconectar google');
   assert.match(await say(a,'1'),/confirmó la revocación/);
   assert.equal(calls.filter(x=>x.url.pathname==='/revoke').length,1);
-  assert.match(await say(a,'mis conexiones'),/Google: sin conectar/);
+  assert.match(await say(a,'mis conexiones'),/Querés conectar Google/);
 });
 test('expired, cancelled or superseded links never become active accounts; menus preserve a draft',async t=>{
-  const {a,pilot,say,advance,calls}=fixture(t);
+  const {a,pilot,say,paramsFrom,advance,calls}=fixture(t);
   await say(a,'START');await say(a,'texto');
   await say(a,'Tengo turno el viernes y sólo puedo ir el lunes.');
   const first=paramsFrom(await say(a,'quiero conectar mi agenda'));
@@ -91,7 +92,7 @@ test('expired, cancelled or superseded links never become active accounts; menus
   await say(a,'MENÚ');assert.match(await say(a,'1'),/viernes/);
 });
 test('callback only returns a chat confirmation after the OAuth exchange, unclaimed grants stay inactive',async t=>{
-  const {a,pilot,say,line}=fixture(t);
+  const {a,pilot,say,paramsFrom,line}=fixture(t);
   await say(a,'START');await say(a,'texto');
   const params=paramsFrom(await say(a,'conectar calendario'));
   const server=createPreparationServer({pilot,phone:line});
@@ -105,5 +106,34 @@ test('callback only returns a chat confirmation after the OAuth exchange, unclai
   assert.match(html,/Volver a iMessage/);
   assert.match(html,/body=VINCULAR%20/);
   assert.doesNotMatch(html,/example-refresh|example-access|test-client/);
-  assert.match(await say(a,'conexiones'),/Google: sin conectar/);
+  assert.match(await say(a,'conexiones'),/Querés conectar Google/);
+});
+test('opening Google from the phone that sent START connects the selected service without a second chat message',async t=>{
+  const {pilot,line,a,b,say}=fixture(t);
+  const server=createPreparationServer({pilot,phone:line});
+  await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+  t.after(()=>new Promise(ok=>server.close(ok)));
+  const base='http://127.0.0.1:'+server.address().port;
+  const landing=await fetch(base);
+  const cookie=landing.headers.get('set-cookie').split(';')[0];
+  const html=await landing.text();
+  const start=new URL(html.match(/class="imessage" href="([^"]+)"/)[1]).searchParams.get('body');
+  await say(a,start);
+  assert.match(await say(a,'texto'),/Querés conectar Google/);
+  async function grant(chat,browserCookie) {
+    const link=await say(chat,'sí');
+    const redirect=await fetch(base+new URL(link).pathname,{redirect:'manual'});
+    assert.equal(redirect.status,302);
+    const url=new URL(redirect.headers.get('location'));
+    assert.equal(url.origin,'https://accounts.google.com');
+    return fetch(base+'/oauth/google/callback?code=test&state='+url.searchParams.get('state'),{headers:{cookie:browserCookie}});
+  }
+  await say(b,'START');await say(b,'texto');
+  const other=await grant(b,cookie);
+  assert.match(await other.text(),/body=VINCULAR/);
+  const success=await grant(a,cookie);
+  const receipt=await success.text();
+  assert.match(receipt,/Google conectado/);assert.doesNotMatch(receipt,/VINCULAR/);
+  assert.match(await say(a,'calendario'),/próximo evento: Ejemplo/);
+  assert.match(await say(b,'conexiones'),/Querés conectar Google/);
 });
