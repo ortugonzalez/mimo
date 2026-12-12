@@ -22,6 +22,7 @@ export function googleConnections({db,seal,open,now,config={},request=fetch}) {
   };
   const save = (owner,value) => db.prepare('INSERT OR REPLACE INTO google_accounts VALUES(?,?)').run(owner,seal(value));
   const clearLinks = () => db.prepare('DELETE FROM google_links WHERE expires<=?').run(now());
+  const cancel = owner => db.prepare('DELETE FROM google_links WHERE owner=?').run(owner);
   const form = body => ({method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
   async function json(url,options={}) {
     const res=await request(url,{...options,redirect:'error',signal:AbortSignal.timeout(10000)});
@@ -134,5 +135,5 @@ export function googleConnections({db,seal,open,now,config={},request=fetch}) {
       return 'Google no pudo completar la consulta. Podés volver a intentarlo o seguir con tu pedido.';
     }
   }
-  return {status,start,callback,finish,revoke,consult};
+  return {status,start,callback,finish,revoke,consult,cancel};
 }

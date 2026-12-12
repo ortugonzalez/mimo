@@ -102,7 +102,10 @@ export async function chatTurn(who,input,google,owner,notice) {
     if (service==='contactos' && !lookupName) return reply('¿Qué nombre querés buscar en tus contactos de Google? Respondé con el nombre o con VOLVER.','search');
     return reply(await google.consult(owner,service,lookupName)+'\n\n'+menus.google,'google');
   }
-  if (cmd==='cancelar' && who.screen && who.screen!=='home') return reply('Saliste de las opciones. Tu pedido sigue en el chat.\n'+menus.home,'home');
+  if (cmd==='cancelar' && who.screen && who.screen!=='home') {
+    google.cancel(owner);
+    return reply('Cancelé la configuración en curso. Tu pedido y los permisos anteriores siguen disponibles.\n'+menus.home,'home');
+  }
   const isTask=/\b(turno|cita|reprogramar)\b/.test(cmd) || (who.screen==='home' && ['confirmar','cancelar','cambiar'].includes(cmd));
   if (cmd!=='prueba' && who.screen && (cmd==='opcion invalida' || (who.screen!=='home' && !isTask))) {
     return reply('Elegí una opción o escribí MENÚ.\n'+(menus[who.screen] || menus.home));

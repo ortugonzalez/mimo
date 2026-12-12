@@ -5,7 +5,7 @@ import { createPilot } from '../src/pilot.mjs';
 import { createPreparationServer } from '../src/server.mjs';
 import { services } from '../src/google.mjs';
 
-function fixture(t) {
+function fixture(t,granted=[services.calendario]) {
   const line='+12025550100', sent=[], calls=[];
   let stamp=100_000, failRefresh=false;
   const config={id:'test.apps.example',secret:'test-client',origin:'https://mimo.example'};
@@ -15,10 +15,12 @@ function fixture(t) {
       const url=new URL(raw);calls.push({url,options});
       if (url.pathname==='/token') {
         if (failRefresh) return Response.json({error:'invalid_grant'},{status:400});
-        return Response.json({refresh_token:'example-refresh',access_token:'example-access',expires_in:3600,scope:services.calendario});
+        return Response.json({refresh_token:'example-refresh',access_token:'example-access',expires_in:3600,scope:granted.join(' ')});
       }
       if (url.pathname.endsWith('userinfo')) return Response.json({sub:'fake-user',email:'demo@example.com',email_verified:true});
       if (url.pathname.endsWith('/events')) return Response.json({items:[{summary:'Ejemplo',start:{date:'2027-01-01'}}]});
+      if (url.pathname.endsWith('/labels/INBOX')) return Response.json({messagesUnread:7});
+      if (url.pathname.endsWith('/people:searchContacts')) return Response.json({results:url.searchParams.get('query')==='Ana'?[{person:{names:[{displayName:'Ana Ejemplo'}]}}]:[]});
       if (url.pathname==='/revoke') return Response.json({});
       throw new Error('Unexpected request');
     }});
@@ -32,6 +34,22 @@ function fixture(t) {
   return {a,b,pilot,line,calls,say,advance(ms){stamp+=ms;},expire(){failRefresh=true;}};
 }
 const paramsFrom = reply => new URL(reply.slice(reply.indexOf('https://accounts.google.com'))).searchParams;
+test('Google reads stay scoped, expired access has a recovery, cancelling invalidates its handoff',async t=>{
+  const {a,pilot,say,advance,expire}=fixture(t,Object.values(services));
+  await say(a,'START');
+  const first=paramsFrom(await say(a,'permiso todos'));
+  await say(a,'CANCELAR');
+  await assert.rejects(pilot.googleCallback(new URLSearchParams({state:first.get('state'),code:'test'})));
+  const params=paramsFrom(await say(a,'permiso todos'));
+  const receipt=await pilot.googleCallback(new URLSearchParams({state:params.get('state'),code:'test'}));
+  await say(a,'VINCULAR '+receipt.confirm);
+  assert.match(await say(a,'correo'),/7 mensajes sin leer/);
+  await say(a,'3');
+  assert.match(await say(a,'Ana'),/Ana Ejemplo/);
+  advance(3600001);expire();
+  assert.match(await say(a,'calendario'),/permiso de Google venció/);
+  assert.match(await say(a,'conexiones'),/permiso vencido/);
+});
 test('interactive menus start Google consent, verify chat ownership and scope, consult and revoke',async t=>{
   const {a,b,pilot,say,calls}=fixture(t);
   assert.match(await say(a,'START'),/3 · Mis conexiones/);
