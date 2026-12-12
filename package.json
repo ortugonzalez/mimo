@@ -1,0 +1,21 @@
+{
+  "name": "mimo-imessage",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Asistente accesible para preparar pedidos por iMessage",
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env.local src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check:ready": "node scripts/check-readiness.mjs",
+    "check:openai": "node scripts/check-openai-access.mjs --verify-remote",
+    "check:luxor": "node scripts/check-luxor-access.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@luxorai/sandbox": "1.12.0"
+  },
+  "license": "MIT"
+}

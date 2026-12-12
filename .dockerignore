@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+.secrets
+.data
+node_modules
+private
+.codex
+.merry-shipmas
+*.log

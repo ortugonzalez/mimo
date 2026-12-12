@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+coverage/
+*.log
+.codex/
+.merry-shipmas/
+.secrets/
+setup-state.json
+private/
+.data/
+.DS_Store
