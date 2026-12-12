@@ -27,6 +27,24 @@ export function createPreparationServer(config = {}) {
   return createServer(async (request, response) => {
     try {
       const path = request.url?.split('?')[0];
+      if (request.method==='GET' && path==='/oauth/google/callback') {
+        response.setHeader('Referrer-Policy','no-referrer');
+        response.setHeader('Cache-Control','no-store');
+        response.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+        response.setHeader('Content-Type','text/html; charset=utf-8');
+        const header='<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google · MIMO</title><main>';
+        try {
+          const params=new URL(request.url,'https://mimo.invalid').searchParams;
+          const result=await config.pilot.googleCallback(params);
+          const body=encodeURIComponent('VINCULAR '+result.confirm);
+          const href=smsStartLink(config.phone)?.replace('body=START','body='+body);
+          const email=result.email.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+          return response.end(header+'<h1>Volvé a tu chat de MIMO</h1><p>Cuenta: '+email+'</p><p>Permisos de lectura: '+result.enabled.join(', ')+'.</p><p>Para vincular esta cuenta, enviá el mensaje preparado desde el chat donde empezaste.</p><p><a href="'+href+'">Volver a iMessage</a></p></main>');
+        } catch {
+          response.statusCode=400;
+          return response.end(header+'<h1>La conexión quedó sin completar</h1><p>Volvé al chat, escribí CONEXIONES y elegí Google para intentarlo de nuevo. Si ya tenés otra cuenta vinculada, desconectala antes de cambiarla.</p></main>');
+        }
+      }
       if (request.method === 'GET' && path === '/api/health') {
         return json(response, 200, { ok: true, mode: config.pilot ? 'public_onboarding' : 'preparation', product_ready: false,
           real_replies: Boolean(config.pilot), live_openai: Boolean(config.pilot), live_luxor: false, live_tracking: false });
@@ -92,7 +110,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (env.ENABLE_REAL_REPLIES === 'true') {
     if (!env.LINQ_API_KEY || !env.LINQ_WEBHOOK_SECRET || !env.OPENAI_API_KEY || env.ENABLE_LIVE_OPENAI !== 'true') throw new Error('Incomplete pilot credentials');
     pilot = createPilot({path:env.PILOT_DB || '.data/pilot.sqlite', key:env.PILOT_DATA_KEY, invite:env.PILOT_INVITE,
-      line:env.LINQ_PHONE_NUMBER, ...adapters(env.LINQ_API_KEY, env.OPENAI_API_KEY)});
+      line:env.LINQ_PHONE_NUMBER, googleConfig:{id:env.GOOGLE_CLIENT_ID,secret:env.GOOGLE_CLIENT_SECRET,origin:env.PUBLIC_ORIGIN},
+      ...adapters(env.LINQ_API_KEY, env.OPENAI_API_KEY)});
   }
   const server = createPreparationServer({ phone: env.LINQ_PHONE_NUMBER, webhookSecret:env.LINQ_WEBHOOK_SECRET, pilot });
   server.requestTimeout = 10000;

@@ -1,11 +1,11 @@
-// One private pilot chat. The user forwards approved text from Messages.
+// The user forwards approved text from their own Messages chat.
 const help = 'Contame qué turno querés cambiar y cuándo podrías ir. Mandá un audio o escribilo. Si mandás audio, OpenAI lo transcribe. Podés decir CANCELAR en cualquier momento.';
 const normalized = text => text.trim().toLocaleLowerCase('es').replace(/[.¡!¿?]/g, '');
 export function appointment(previous, input) {
   const text = input.trim();
   const cmd = normalized(text);
   const next = (stage, reply, draft = '') => ({ state: { stage, draft }, reply });
-  const preview = draft => next('review', 'Para la secretaría, revisar antes de compartir:\n\n' + draft + '\n\nRespondé CONFIRMAR, CAMBIAR o CANCELAR.', draft);
+  const preview = draft => next('review', 'Para la secretaría, revisar antes de compartir:\n\n' + draft + '\n\n1 · CONFIRMAR\n2 · CAMBIAR\n3 · CANCELAR', draft);
   if (!previous || cmd === 'start' || cmd === 'empezar') return next('request', help);
   if (cmd === 'cancelar') return next('request', 'Cancelé este borrador en MIMO. Podés comenzar otro pedido.');
   if (cmd === 'cambiar') return next('edit', 'Decime cómo querés que quede el mensaje completo.');

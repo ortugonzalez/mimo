@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createPilot } from '../src/pilot.mjs';
+import { createPreparationServer } from '../src/server.mjs';
+import { services } from '../src/google.mjs';
+
+function fixture(t) {
+  const line='+12025550100', sent=[], calls=[];
+  let stamp=100_000, failRefresh=false;
+  const config={id:'test.apps.example',secret:'test-client',origin:'https://mimo.example'};
+  const pilot=createPilot({path:':memory:',key:'ab'.repeat(32),line,now:()=>stamp,googleConfig:config,
+    send:async(chat,text)=>sent.push({chat,text}),transcribe:async()=> 'opción tres',
+    googleRequest:async(raw,options)=>{
+      const url=new URL(raw);calls.push({url,options});
+      if (url.pathname==='/token') {
+        if (failRefresh) return Response.json({error:'invalid_grant'},{status:400});
+        return Response.json({refresh_token:'example-refresh',access_token:'example-access',expires_in:3600,scope:services.calendario});
+      }
+      if (url.pathname.endsWith('userinfo')) return Response.json({sub:'fake-user',email:'demo@example.com',email_verified:true});
+      if (url.pathname.endsWith('/events')) return Response.json({items:[{summary:'Ejemplo',start:{date:'2027-01-01'}}]});
+      if (url.pathname==='/revoke') return Response.json({});
+      throw new Error('Unexpected request');
+    }});
+  t.after(()=>pilot.close());
+  async function say(chat,text) {
+    const parts=typeof text==='string'?[{type:'text',value:text}]:text;
+    pilot.accept({event_type:'message.received',data:{id:randomUUID(),direction:'inbound',service:'iMessage',sender_handle:{is_me:false},chat:{id:chat,is_group:false,owner_handle:{handle:line}},parts}});
+    await pilot.drain();return sent.at(-1).text;
+  }
+  const a=randomUUID(),b=randomUUID();
+  return {a,b,pilot,line,calls,say,advance(ms){stamp+=ms;},expire(){failRefresh=true;}};
+}
+const paramsFrom = reply => new URL(reply.slice(reply.indexOf('https://accounts.google.com'))).searchParams;
+test('interactive menus start Google consent, verify chat ownership and scope, consult and revoke',async t=>{
+  const {a,b,pilot,say,calls}=fixture(t);
+  assert.match(await say(a,'START'),/3 · Mis conexiones/);
+  await say(b,'START');
+  assert.match(await say(a,[{type:'media',mime_type:'audio/m4a'}]),/sin conectar/);
+  assert.match(await say(a,'1'),/Google · Sin cuenta/);
+  assert.match(await say(a,'4'),/Los tres/);
+  const params=paramsFrom(await say(a,'4'));
+  assert.equal(params.get('code_challenge_method'),'S256');
+  assert.equal(params.get('redirect_uri'),'https://mimo.example/oauth/google/callback');
+  assert.ok(Object.values(services).every(s=>params.get('scope').split(' ').includes(s)));
+  const callback=new URLSearchParams({code:'example',state:params.get('state')});
+  const receipt=await pilot.googleCallback(callback);
+  await assert.rejects(pilot.googleCallback(callback));
+  assert.deepEqual(receipt.enabled,['calendario']);
+  assert.match(await say(b,'VINCULAR '+receipt.confirm),/otro chat/);
+  assert.match(await say(a,'VINCULAR '+receipt.confirm),/Permisos activos: calendario/);
+  assert.match(await say(a,'2'),/próximo evento: Ejemplo/);
+  assert.match(await say(a,'5'),/Sí, desconectar/);
+  assert.match(await say(a,'2'),/sigue activa/);
+  await say(a,'desconectar google');
+  assert.match(await say(a,'1'),/confirmó la revocación/);
+  assert.equal(calls.filter(x=>x.url.pathname==='/revoke').length,1);
+  assert.match(await say(a,'mis conexiones'),/Google: sin conectar/);
+});
+test('expired, cancelled or superseded links never become active accounts; menus preserve a draft',async t=>{
+  const {a,pilot,say,advance,calls}=fixture(t);
+  await say(a,'START');
+  await say(a,'Tengo turno el viernes y sólo puedo ir el lunes.');
+  const first=paramsFrom(await say(a,'quiero conectar mi agenda'));
+  const second=paramsFrom(await say(a,'conectar mi calendario'));
+  await assert.rejects(pilot.googleCallback(new URLSearchParams({state:first.get('state'),code:'old'})));
+  await assert.rejects(pilot.googleCallback(new URLSearchParams({state:second.get('state'),error:'access_denied'})));
+  const third=paramsFrom(await say(a,'conectar correo'));
+  advance(600001);
+  await assert.rejects(pilot.googleCallback(new URLSearchParams({code:'late',state:third.get('state')})));
+  assert.equal(calls.length,0);
+  await say(a,'MENÚ');assert.match(await say(a,'1'),/viernes/);
+});
+test('callback only returns a chat confirmation after the OAuth exchange, unclaimed grants stay inactive',async t=>{
+  const {a,pilot,say,line}=fixture(t);
+  await say(a,'START');
+  const params=paramsFrom(await say(a,'conectar calendario'));
+  const server=createPreparationServer({pilot,phone:line});
+  await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+  t.after(()=>new Promise(ok=>server.close(ok)));
+  const base='http://127.0.0.1:'+server.address().port+'/oauth/google/callback';
+  assert.equal((await fetch(base+'?state=bad&code=test')).status,400);
+  const result=await fetch(base+'?state='+params.get('state')+'&code=test');
+  const html=await result.text();
+  assert.equal(result.headers.get('cache-control'),'no-store');
+  assert.match(html,/Volver a iMessage/);
+  assert.match(html,/body=VINCULAR%20/);
+  assert.doesNotMatch(html,/example-refresh|example-access|test-client/);
+  assert.match(await say(a,'conexiones'),/Google: sin conectar/);
+});

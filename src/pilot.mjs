@@ -1,10 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { appointment } from './turno.mjs';
+import { chatTurn } from './chat-menu.mjs';
+import { googleConnections } from './google.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-export function createPilot({ path, key, invite, line, send, transcribe, now = Date.now }) {
+export function createPilot({ path, key, invite, line, send, transcribe, now = Date.now, googleConfig, googleRequest }) {
   if (!/^[a-f0-9]{64}$/i.test(key) || !line) throw new Error('Missing pilot configuration');
   const secret = Buffer.from(key, 'hex');
   const db = new DatabaseSync(path);
@@ -28,6 +29,7 @@ export function createPilot({ path, key, invite, line, send, transcribe, now = D
     return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()]).toString());
   }
   const chatKey = chat => createHmac('sha256',secret).update('chat:'+chat).digest('hex');
+  const google=googleConnections({db,seal,open,now,config:googleConfig,request:googleRequest});
   function state(owner) {
     const row = db.prepare('SELECT data FROM sessions WHERE id=?').get(owner);
     return row && open(row.data);
@@ -128,29 +130,8 @@ export function createPilot({ path, key, invite, line, send, transcribe, now = D
             if (!text) notice='No pude interpretar ese audio. Probá con un audio más corto o escribí tu pedido.';
           }
         }
-        const cmd=text?.trim().toUpperCase();
-        const prompt='Contame qué turno querés cambiar y cuándo podés ir. Para ensayar con un ejemplo, escribí PRUEBA.';
-        if (!notice && cmd==='START') {
-          notice=who.conversation ? 'Ya tenés MIMO en este chat. Podés seguir con tu pedido o escribir AJUSTES.' :
-            '¡Te doy la bienvenida a MIMO! '+prompt+' Podés escribir o mandar un audio de hasta dos minutos. OpenAI transcribe los audios. Vos revisás cada pedido. Para cambiar tus preferencias, escribí AJUSTES.';
-        } else if (!notice && cmd==='AJUSTES') {
-          notice='Estás usando '+(who.mode==='texto' ? 'sólo texto' : 'audio y texto')+'. Respondé TEXTO o AUDIO para cambiar. CONEXIONES muestra los accesos disponibles. OLVIDAR borra el borrador y restablece tus preferencias. LISTO vuelve a tu pedido.';
-        } else if (!notice && cmd==='CONEXIONES') {
-          notice='iMessage está conectado a este chat. Para compartir un pedido, elegís el contacto al reenviarlo en Mensajes. Correo, calendario y navegador personal todavía están en preparación. Podés hacer tu primera prueba acá: escribí PRUEBA.';
-        } else if (!notice && cmd==='OLVIDAR') {
-          who.mode='texto';
-          who.conversation=null;
-          notice='Borré el borrador actual y dejé tu chat en modo texto. Podés empezar un pedido nuevo o responder AUDIO para usar voz.';
-        } else if (!notice && ['AUDIO','TEXTO','LISTO'].includes(cmd)) {
-          if (cmd!=='LISTO') who.mode=cmd.toLowerCase();
-          notice='Listo. '+(who.conversation?.draft ? 'Tu borrador sigue disponible. Podés revisarlo con CAMBIAR.' : prompt);
-        }
-        if (!who.conversation) who.conversation={stage:'request',draft:''};
-        const sample=cmd==='PRUEBA';
-        const step=notice ? {state:who.conversation,reply:notice} :
-          appointment(sample ? {stage:'request'} : who.conversation,sample ? 'Tengo turno el martes. Sólo puedo ir el jueves después de las cuatro.' : text);
-        output={chat:who.chat,replies:[(sample ? 'Ensayo con datos ficticios.\n\n' : '')+step.reply]};
-        if (!notice && step.state?.stage==='office' && who.conversation.stage==='review') output.replies.push(step.state.draft);
+        const step=await chatTurn(who,text,google,job.owner,notice);
+        output={chat:who.chat,replies:step.replies};
         db.exec('BEGIN IMMEDIATE');
         try {
           save({...who,conversation:step.state});
@@ -170,5 +151,5 @@ export function createPilot({ path, key, invite, line, send, transcribe, now = D
   }
   const interval=setInterval(()=>{drain().catch(()=>{});},750);
   interval.unref();
-  return {issueInvite,accept,drain,close(){clearInterval(interval);db.close();}};
+  return {issueInvite,accept,drain,googleCallback:google.callback,close(){clearInterval(interval);db.close();}};
 }

@@ -10,6 +10,14 @@ Abrí la web y tocá **Abrir iMessage**. Enviá el mensaje preparado. MIMO te da
 
 ## Ejecutar en tu computadora
 
+En iMessage escribí **MENÚ** para elegir un pedido, un ensayo o tus conexiones. Podés contestar con un número o por audio. **Mis conexiones → Google** permite elegir los permisos, comprobar qué cuenta vinculaste y desconectarla. La autorización abre la pantalla de Google. Para completarla, volvés al mismo chat y enviás el mensaje preparado. MIMO puede consultar cuántos mensajes tenés sin leer en Recibidos, tu próximo evento y el nombre de un contacto. Las acciones del piloto son de lectura.
+
+### Configuración de Google para una instalación propia
+
+Registrá un cliente web con el retorno HTTPS `/oauth/google/callback`. Habilitá Gmail, Calendar y People API y configurá `PUBLIC_ORIGIN`, `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` en el servidor. En modo de prueba, agregá a cada tester desde Google Auth Platform. Los permisos se piden por servicio y los tokens se cifran junto al estado privado del chat. La aplicación usa `gmail.metadata`, `calendar.events.readonly` y `contacts.readonly`.
+
+### Demo local
+
 Necesitás Node.js 24 o posterior. La demo local y las pruebas funcionan sin credenciales.
 
 ```sh
