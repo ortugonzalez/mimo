@@ -106,7 +106,8 @@ export function createPreparationServer(config = {}) {
         const link = smsStartLink(config.phone,invite);
         const channel = link ? `Si el mensaje se abre vacío, mandá START al ${config.phone} desde iMessage.` : 'Text START · falta configurar la línea';
         const start = config.pilot && link ? `<p><a class="imessage" href="${link}">Abrir iMessage</a></p><p class="note">Tocá enviar en Mensajes. MIMO te da la bienvenida y te guía en ese chat.</p>` : '';
-        return response.end(content.toString('utf8').replace('<!--start-->', start).replace('<!--linq-->', channel));
+        const tag=/^[\w-]{20,100}$/.test(config.siteVerification || '') ? '<meta name="google-site-verification" content="'+config.siteVerification+'">' : '';
+        return response.end(content.toString('utf8').replace('</head>',tag+'</head>').replace('<!--start-->', start).replace('<!--linq-->', channel));
       }
       return json(response, 404, { error: 'not_found' });
     } catch (error) {
@@ -137,7 +138,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       line:env.LINQ_PHONE_NUMBER, googleConfig:{id:env.GOOGLE_CLIENT_ID,secret:env.GOOGLE_CLIENT_SECRET,origin:env.PUBLIC_ORIGIN},
       ...adapters(env.LINQ_API_KEY, env.OPENAI_API_KEY)});
   }
-  const server = createPreparationServer({ phone: env.LINQ_PHONE_NUMBER, webhookSecret:env.LINQ_WEBHOOK_SECRET, pilot });
+  const server = createPreparationServer({ phone: env.LINQ_PHONE_NUMBER, siteVerification:env.GOOGLE_SITE_VERIFICATION, webhookSecret:env.LINQ_WEBHOOK_SECRET, pilot });
   server.requestTimeout = 10000;
   server.headersTimeout = 10000;
   const port = Number(process.env.PORT || 3000);
